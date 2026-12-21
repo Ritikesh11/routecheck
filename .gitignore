@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+example/
+*.jsonl
+.env
+.DS_Store
+.ruff_cache/
