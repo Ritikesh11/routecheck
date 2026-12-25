@@ -23,3 +23,8 @@ jobs:
           python routecheck.py example/baseline.jsonl example/candidate.jsonl \
             --budgets budgets.toml --markdown >> "$GITHUB_STEP_SUMMARY" || result=$?
           test "$result" = 1
+          result=0
+          python routecheck.py example/baseline.jsonl example/candidate.jsonl \
+            --budgets budgets.toml --html --label "Synthetic workshop traffic" > report.html || result=$?
+          test "$result" = 1
+          grep -q '1 failed · 0 to review · 1 passed' report.html

@@ -82,6 +82,10 @@ def load_budgets(path):
         if not isinstance(limits, dict) or not limits:
             raise ValueError(f"{path}: missing limits for {route}")
         for key, value in limits.items():
+            if key == "min_samples":
+                if type(value) is not int or value < 1:
+                    raise ValueError(f"{path}: invalid min_samples for {route}")
+                continue
             if key not in {"p95_ms", "server_error_pct"}:
                 raise ValueError(f"{path}: unknown budget {key!r} for {route}")
             if (
@@ -100,13 +104,16 @@ def compare(before, after, minimum=20, slowdown=25, errors=2, budgets=None):
     for route in sorted(before.keys() | after.keys() | budgets.keys()):
         old, new = before.get(route), after.get(route)
         limits = budgets.get(route, {})
+        required = max(minimum, limits.get("min_samples", 1))
         review = []
         failures = []
         if not new:
             failures.append("missing route")
         elif not old:
             review.append("new route")
-        elif min(old.count, new.count) < minimum:
+            if new.count < required:
+                review.append("insufficient samples")
+        elif min(old.count, new.count) < required:
             review.append("insufficient samples")
         else:
             threshold = old.p95_ms * (1 + slowdown / 100)
@@ -118,7 +125,7 @@ def compare(before, after, minimum=20, slowdown=25, errors=2, budgets=None):
                 failures.append("5xx increase")
 
         # An absolute budget can catch a slow release even without a usable baseline.
-        if new and new.count >= minimum:
+        if new and new.count >= required:
             if "p95_ms" in limits and new.p95_ms > limits["p95_ms"]:
                 failures.append("p95 budget")
             if (
@@ -139,6 +146,8 @@ def compare(before, after, minimum=20, slowdown=25, errors=2, budgets=None):
             "before": asdict(old) if old else None,
             "after": asdict(new) if new else None,
         }
+        if "insufficient samples" in review:
+            row["required_samples"] = required
         if limits:
             row["budget"] = limits
         report.append(row)
@@ -157,6 +166,10 @@ def explain(row):
         "p95 budget": f"p95 over {limits.get('p95_ms')} ms",
         "5xx budget": f"5xx over {limits.get('server_error_pct')}%",
     }
+    if "required_samples" in row:
+        labels["insufficient samples"] = (
+            f"need {row['required_samples']} calls per file"
+        )
     return ", ".join(labels.get(reason, reason) for reason in row["reasons"])
 
 
@@ -213,7 +226,15 @@ def main(argv=None):
     outputs.add_argument(
         "--markdown", action="store_true", help="emit a CI summary table"
     )
+    outputs.add_argument(
+        "--html", action="store_true", help="emit a standalone HTML report"
+    )
+    cli.add_argument("--label", help="short description for an HTML report")
     args = cli.parse_args(argv)
+    if args.label is not None and (
+        not args.html or not args.label.strip() or not args.label.isprintable()
+    ):
+        cli.error("--label requires --html and printable, nonempty text")
     if args.minimum < 1 or not all(
         math.isfinite(n) and n >= 0 for n in (args.slowdown, args.errors)
     ):
@@ -239,6 +260,10 @@ def main(argv=None):
         return 2
     if args.json:
         print(json.dumps(rows, indent=2, allow_nan=False))
+    elif args.html:
+        from report import render
+
+        print(render(rows, args.minimum, args.slowdown, args.errors, args.label))
     elif args.markdown:
         markdown(rows)
     else:

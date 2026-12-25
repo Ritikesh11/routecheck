@@ -19,12 +19,26 @@ The generator creates synthetic traffic for two booking API routes. The last com
 | `GET /events/{code}` | PASS | 100 → 100 | 38 → 38 | 0.00 → 0.00 | — |
 | `POST /bookings` | FAIL | 100 → 100 | 38 → 73 | 0.00 → 4.00 | p95 increase, 5xx increase |
 
+## Open an offline report
+
+[View the synthetic example](https://ritikesh11.github.io/routecheck-report.html). To generate the same report, run `python3 example.py` first, then run the following command. It returns 1 because the write route fails.
+
+```sh
+python3 routecheck.py example/baseline.jsonl example/candidate.jsonl \
+  --budgets budgets.toml --html --label "Synthetic workshop traffic · 100 requests per route and release" > report.html
+```
+
+Open `report.html` in a browser. It works without a server, scripts or external assets. Failures appear first. Use **Failed or under review** to hide passing routes in a mixed report. Printing includes every route. Each pair of latency bars shares a scale within its route. Look at the numbers when comparing across routes.
+
+Reports contain route names, aggregate metrics, thresholds and your optional label. They omit local paths and individual requests. Keep sensitive route names and labels out of shared reports.
+
 ## Catch a slow baseline
 
 Two equally slow releases can pass a relative comparison. Give important routes absolute limits in [budgets.toml](budgets.toml) to catch that case too.
 
 ```toml
 [routes."POST /bookings"]
+min_samples = 50
 p95_ms = 60
 server_error_pct = 2
 ```
@@ -34,9 +48,13 @@ server_error_pct = 2
 python3 routecheck.py example/candidate.jsonl example/candidate.jsonl --budgets budgets.toml
 ```
 
-Each route may specify either limit or both. Names match exactly. Declaring a budget makes that route required in the candidate, even when neither file contains it. Unknown keys and invalid limits are input errors. Limits are inclusive.
+A route can set any combination of `p95_ms`, `server_error_pct` and `min_samples`. The effective minimum is the larger of the CLI minimum and the route’s positive integer floor. With this example and the default CLI flags, 49 candidate writes require review. At 50 writes the candidate must meet both absolute limits, even when there are too few baseline calls to compare.
+
+Names match exactly. Declaring a budget makes that route required in the candidate, even when neither file contains it. Unknown keys and invalid limits are input errors. Limits are inclusive.
 
 ## Bring your own traces
+
+For real local calls, [Seatline’s disposable workshop](https://github.com/Ritikesh11/seatline#compare-two-workshop-runs) produces compatible purchase, cancellation and availability traces. You can also use your own application.
 
 Supply one JSON object per line, in UTF-8 JSONL or gzip-compressed `.gz` files. Use normalized route templates. Omit headers, user IDs, query strings and request bodies. Keep real logs outside version control.
 
@@ -51,8 +69,8 @@ python3 routecheck.py example/baseline.jsonl example/candidate.jsonl \
 
 - `--slowdown 25` allows a 25% increase in p95 from the baseline. If baseline p95 is zero, only zero passes.
 - `--errors 2` allows the server error rate to rise by two **percentage points**. An increase from 1% to 3% passes.
-- `--minimum 20` requires 20 samples on both sides for relative checks. Absolute limits require only 20 candidate samples. A new route with enough samples can still fail its budget.
-- Use plain text by default, `--json` for a list of per-route records or `--markdown` for a summary table. All formats use the same exit codes.
+- `--minimum 20` sets a default floor of 20 samples per file for relative checks. Absolute limits use the candidate count alone. A new route with enough samples can still fail its budget.
+- Use plain text by default, `--json` for a list of per-route records `--markdown` for a summary table or `--html` for a browser report. All formats use the same exit codes.
 
 | Exit | Decision |
 | --- | --- |
@@ -78,4 +96,4 @@ The 95th percentile uses nearest rank and includes all HTTP statuses. Only 500�
 
 The parser streams input lines but retains durations to calculate exact percentiles. For N calls, memory is O(N) and sorting takes at most O(N log N) time. For continuous telemetry, consider bounded histograms and multiple comparison windows.
 
-AI-assisted implementation. [Tests](test_routecheck.py) cover thresholds, compressed traces, config validation, Markdown, sparse traffic, status handling and exit codes.
+AI-assisted implementation. [Tests](test_routecheck.py) cover thresholds, compressed traces, config validation, HTML, Markdown, sparse traffic, status handling and exit codes.

@@ -4,5 +4,6 @@ p95_ms = 45
 server_error_pct = 1
 
 [routes."POST /bookings"]
+min_samples = 50
 p95_ms = 60
 server_error_pct = 2

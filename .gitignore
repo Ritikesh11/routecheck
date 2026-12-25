@@ -6,3 +6,4 @@ example/
 .DS_Store
 .ruff_cache/
 *.jsonl.gz
+report.html

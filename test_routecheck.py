@@ -175,3 +175,109 @@ class Tests(unittest.TestCase):
         with self.assertRaises(SystemExit) as error:
             self.run_cli(self.a, self.b, "--json", "--markdown")
         self.assertEqual(error.exception.code, 2)
+
+    def test_html_failure_is_first_and_has_correct_limits(self):
+        code, out, err = self.run_cli(
+            self.a,
+            self.b,
+            "--html",
+            "--budgets",
+            Path(__file__).with_name("budgets.toml"),
+        )
+        self.assertEqual((code, err), (1, ""))
+        self.assertTrue(out.startswith("<!doctype html>"))
+        self.assertLess(out.index("POST /bookings"), out.index("GET /events"))
+        self.assertIn("1 failed · 0 to review · 1 passed", out)
+        self.assertIn("50 calls per file", out)
+        self.assertIn("p95 ≤ 60 ms", out)
+        self.assertIn("5xx ≤ 2%", out)
+        self.assertIn("73 ms", out)
+        self.assertIn("38 ms", out)
+        self.assertIn("4.00% 5xx", out)
+        self.assertIn("Failed or under review", out)
+        self.assertNotIn(str(self.a.parent), out)
+
+    def test_html_escapes_route_and_label(self):
+        self.a.write_text(json.dumps({"route": "GET /<b> & x", "status": 200, "ms": 0}))
+        code, out, err = self.run_cli(
+            self.a,
+            self.a,
+            "--minimum",
+            "1",
+            "--html",
+            "--label",
+            "v1 < v2 & <script>bad",
+        )
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("<script", out)
+        self.assertNotIn("https://", out)
+        self.assertIn("GET /&lt;b&gt; &amp; x", out)
+        self.assertIn("v1 &lt; v2 &amp; &lt;script&gt;bad", out)
+        self.assertIn("width:0.000%", out)
+        self.assertIn("Release check passed", out)
+        self.assertNotIn("Failed or under review", out)
+
+    def test_html_review_and_missing_data(self):
+        code, out, _ = self.run_cli(self.a, self.b, "--html", "--minimum", 101)
+        self.assertEqual(code, 3)
+        self.assertIn("Review needed", out)
+        self.assertIn("101 calls per file", out)
+        self.b.write_text('{"route":"GET /new","status":200,"ms":1}')
+        code, out, _ = self.run_cli(self.a, self.b, "--html")
+        self.assertEqual(code, 1)
+        self.assertIn("2 failed · 1 to review · 0 passed", out)
+        self.assertIn("Missing from candidate", out)
+        self.assertIn("No baseline", out)
+        self.assertIn("No data", out)
+
+    def test_html_input_error_has_no_partial_output(self):
+        self.b.write_text("invalid")
+        code, out, err = self.run_cli(self.a, self.b, "--html")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("Input error", err)
+
+    def test_html_flag_validation(self):
+        for flags in [
+            ["--html", "--json"],
+            ["--markdown", "--html"],
+            ["--label", "v1"],
+            ["--html", "--label", " "],
+            ["--html", "--label", "a\nb"],
+        ]:
+            with self.subTest(flags=flags), self.assertRaises(SystemExit) as error:
+                self.run_cli(self.a, self.b, *flags)
+            self.assertEqual(error.exception.code, 2)
+
+    def test_route_minimum_only_raises_the_global_floor(self):
+        config = self.a.with_suffix(".toml")
+        config.write_text('[routes."POST /bookings"]\nmin_samples=101\np95_ms=60')
+        code, out, _ = self.run_cli(self.a, self.b, "--json", "--budgets", config)
+        read_route, write_route = json.loads(out)
+        self.assertEqual(
+            (code, read_route["state"], write_route["state"]), (3, "pass", "review")
+        )
+        self.assertEqual(write_route["required_samples"], 101)
+        self.assertEqual(write_route["reasons"], ["insufficient samples"])
+        config.write_text('[routes."POST /bookings"]\nmin_samples=100')
+        self.assertEqual(self.run_cli(self.a, self.b, "--budgets", config)[0], 1)
+        code, out, _ = self.run_cli(
+            self.a, self.b, "--budgets", config, "--minimum", 150
+        )
+        self.assertEqual(code, 3)
+        self.assertIn("need 150 calls per file", out)
+
+    def test_budget_only_requires_candidate_to_meet_floor(self):
+        budget = {"a": {"min_samples": 50, "p95_ms": 65}}
+        small, full = {"a": Summary(49, 80, 0)}, {"a": Summary(50, 80, 0)}
+        self.assertEqual(compare(full, small, budgets=budget)[0]["state"], "review")
+        row = compare(small, full, budgets=budget)[0]
+        self.assertEqual(row["state"], "fail")
+        self.assertEqual(row["reasons"], ["insufficient samples", "p95 budget"])
+
+    def test_invalid_route_minimum(self):
+        config = self.a.with_suffix(".toml")
+        for value in ["true", "1.5", "0", "-1", '"1"']:
+            config.write_text(f"[routes.a]\nmin_samples={value}")
+            code, out, err = self.run_cli(self.a, self.b, "--budgets", config)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("invalid min_samples", err)
