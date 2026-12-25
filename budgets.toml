@@ -1,0 +1,8 @@
+# Absolute candidate limits, applied in addition to the change from baseline.
+[routes."GET /events/{code}"]
+p95_ms = 45
+server_error_pct = 1
+
+[routes."POST /bookings"]
+p95_ms = 60
+server_error_pct = 2

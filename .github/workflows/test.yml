@@ -6,15 +6,20 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 4
+    strategy:
+      matrix:
+        python: ["3.11", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - run: python -m unittest -v
-      - run: |
+      - name: Validate clean and regressed fixtures
+        run: |
           python example.py
-          python routecheck.py example/baseline.jsonl example/baseline.jsonl
+          python routecheck.py example/baseline.jsonl example/baseline.jsonl --budgets budgets.toml
           result=0
-          python routecheck.py example/baseline.jsonl example/candidate.jsonl || result=$?
+          python routecheck.py example/baseline.jsonl example/candidate.jsonl \
+            --budgets budgets.toml --markdown >> "$GITHUB_STEP_SUMMARY" || result=$?
           test "$result" = 1
